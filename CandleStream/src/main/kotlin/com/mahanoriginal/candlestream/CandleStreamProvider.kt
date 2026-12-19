@@ -137,7 +137,16 @@ class CandleStreamProvider : MainAPI() {
                     this.episode = episode
                     posterUrl = video.textOrNull("thumbnail")
                     description = video.textOrNull("overview") ?: video.textOrNull("description")
-                    video.textOrNull("released")?.let { runCatching { addDate(it) } }
+                    date = video.textOrNull("released")?.let { released ->
+                        runCatching {
+                            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                                .parse(released)?.time
+                        }.getOrNull() ?: runCatching {
+                            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                                .parse(released.take(10))?.time
+                        }.getOrNull()
+                    }
                 }
             } ?: emptyList()
 
