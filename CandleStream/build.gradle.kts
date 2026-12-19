@@ -1,4 +1,4 @@
-version = 1
+version = 2
 
 cloudstream {
     description = "Movies and TV series from CandleStream (candlestream.xyz)"

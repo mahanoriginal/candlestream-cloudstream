@@ -90,7 +90,33 @@ class CandleStreamProvider : MainAPI() {
         return newHomePageResponse(request.name, list, hasNext = list.isNotEmpty())
     }
 
+    /** A pasted candlestream.xyz watch link, e.g. /watch/movie/693134 or /watch/tv/1396/1/1. */
+    private data class WatchLink(val type: String, val tmdbId: String, val season: Int?, val episode: Int?)
+
+    private fun parseWatchLink(text: String): WatchLink? {
+        val movie = Regex("""candlestream\.xyz/watch/movie/(\d+)""").find(text)
+        if (movie != null) return WatchLink("movie", movie.groupValues[1], null, null)
+        val tv = Regex("""candlestream\.xyz/watch/tv/(\d+)(?:/(\d+)/(\d+))?""").find(text)
+        if (tv != null) return WatchLink(
+            "series", tv.groupValues[1],
+            tv.groupValues[2].toIntOrNull(), tv.groupValues[3].toIntOrNull()
+        )
+        return null
+    }
+
+    private fun watchUrl(link: WatchLink): String =
+        if (link.type == "movie") "$mainUrl/watch/movie/${link.tmdbId}"
+        else "$mainUrl/watch/tv/${link.tmdbId}/${link.season ?: 1}/${link.episode ?: 1}"
+
     override suspend fun search(query: String): List<SearchResponse> {
+        // Pasting a candlestream.xyz watch link into search opens that title.
+        parseWatchLink(query)?.let { link ->
+            val url = watchUrl(link)
+            return listOf(
+                if (link.type == "movie") newMovieSearchResponse("CandleStream link", url, TvType.Movie)
+                else newTvSeriesSearchResponse("CandleStream link", url, TvType.TvSeries)
+            )
+        }
         val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
         val movies = runCatching { catalog("movie", "/search=$encoded") }.getOrDefault(emptyList())
         val series = runCatching { catalog("series", "/search=$encoded") }.getOrDefault(emptyList())
@@ -99,7 +125,70 @@ class CandleStreamProvider : MainAPI() {
 
     override suspend fun quickSearch(query: String): List<SearchResponse> = search(query)
 
+    /** Load a candlestream.xyz watch link directly, using its server-rendered meta tags. */
+    private suspend fun loadWatchLink(link: WatchLink): LoadResponse? {
+        val url = watchUrl(link)
+        val html = runCatching { app.get(url).text }.getOrDefault("")
+        fun metaTag(property: String): String? =
+            Regex("""property="$property" content="([^"]*)"""").find(html)?.groupValues?.get(1)
+                ?.replace("&amp;", "&")?.replace("&quot;", "\"")?.replace("&#39;", "'")
+        val rawTitle = metaTag("og:title")?.removeSuffix(" | CandleStream")?.trim()
+        val year = rawTitle?.let { Regex("""\((\d{4})\)$""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+        val title = rawTitle?.replace(Regex("""\s*\(\d{4}\)$"""), "")?.takeIf { it.isNotBlank() }
+            ?: "CandleStream ${link.tmdbId}"
+        val poster = metaTag("og:image")
+        val plot = metaTag("og:description")
+
+        if (link.type == "movie") {
+            return newMovieLoadResponse(title, url, TvType.Movie, "movie:${link.tmdbId}") {
+                posterUrl = poster
+                backgroundPosterUrl = poster
+                this.year = year
+                this.plot = plot
+            }
+        }
+
+        // TV: try to get the full episode list from Cinemeta by matching the TMDB id.
+        val episodes = runCatching {
+            val encoded = URLEncoder.encode(title, "UTF-8").replace("+", "%20")
+            val metas = mapper.readTree(app.get("$cinemeta/catalog/series/top/search=$encoded.json").text)
+                .get("metas")
+            val imdbId = metas?.firstOrNull { it.textOrNull("moviedb_id") == link.tmdbId }
+                ?.let { it.textOrNull("imdb_id") ?: it.textOrNull("id") }
+            val videos = imdbId?.let {
+                mapper.readTree(app.get("$cinemeta/meta/series/$it.json").text)
+                    .get("meta")?.get("videos")
+            }
+            videos?.mapNotNull { video ->
+                val season = video.get("season")?.asInt() ?: return@mapNotNull null
+                val episode = video.get("episode")?.asInt() ?: return@mapNotNull null
+                if (season == 0) return@mapNotNull null
+                newEpisode("tv:${link.tmdbId}:$season:$episode") {
+                    name = video.textOrNull("title") ?: video.textOrNull("name")
+                    this.season = season
+                    this.episode = episode
+                    posterUrl = video.textOrNull("thumbnail")
+                    description = video.textOrNull("overview") ?: video.textOrNull("description")
+                }
+            }?.takeIf { it.isNotEmpty() }
+        }.getOrNull() ?: listOf(
+            newEpisode("tv:${link.tmdbId}:${link.season ?: 1}:${link.episode ?: 1}") {
+                name = "Episode ${link.episode ?: 1}"
+                season = link.season ?: 1
+                episode = link.episode ?: 1
+            }
+        )
+
+        return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+            posterUrl = poster
+            backgroundPosterUrl = poster
+            this.year = year
+            this.plot = plot
+        }
+    }
+
     override suspend fun load(url: String): LoadResponse? {
+        parseWatchLink(url)?.let { return loadWatchLink(it) }
         // url = https://candlestream.xyz/meta/{movie|series}/{imdbId}
         val parts = url.trimEnd('/').split("/")
         val imdbId = parts.lastOrNull() ?: return null
