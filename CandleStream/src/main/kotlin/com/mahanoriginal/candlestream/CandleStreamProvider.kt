@@ -153,11 +153,15 @@ class CandleStreamProvider : MainAPI() {
             val encoded = URLEncoder.encode(title, "UTF-8").replace("+", "%20")
             val metas = mapper.readTree(app.get("$cinemeta/catalog/series/top/search=$encoded.json").text)
                 .get("metas")
-            val imdbId = metas?.firstOrNull { it.textOrNull("moviedb_id") == link.tmdbId }
-                ?.let { it.textOrNull("imdb_id") ?: it.textOrNull("id") }
-            val videos = imdbId?.let {
-                mapper.readTree(app.get("$cinemeta/meta/series/$it.json").text)
-                    .get("meta")?.get("videos")
+            // Catalog entries don't carry moviedb_id; check each candidate's meta doc.
+            var videos: JsonNode? = null
+            for (candidate in metas?.take(5) ?: emptyList()) {
+                val imdbId = candidate.textOrNull("imdb_id") ?: candidate.textOrNull("id") ?: continue
+                val meta = mapper.readTree(app.get("$cinemeta/meta/series/$imdbId.json").text).get("meta")
+                if (meta?.textOrNull("moviedb_id") == link.tmdbId) {
+                    videos = meta.get("videos")
+                    break
+                }
             }
             videos?.mapNotNull { video ->
                 val season = video.get("season")?.asInt() ?: return@mapNotNull null
