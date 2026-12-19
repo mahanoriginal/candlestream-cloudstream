@@ -293,6 +293,53 @@ class CandleStreamProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         var found = false
+
+        // VidLink (one of CandleStream's servers) has a real API returning direct
+        // stream URLs keyed by TMDB id; the embed pages themselves are JS players
+        // with no stream URL in their HTML, so this is the reliable path.
+        runCatching {
+            val parts = data.split(":")
+            val tmdbId = parts.getOrNull(1) ?: return@runCatching
+            val enc = mapper.readTree(app.get("https://enc-dec.app/api/enc-vidlink?text=$tmdbId").text)
+                .textOrNull("result") ?: return@runCatching
+            val apiUrl = if (parts.firstOrNull() == "movie") {
+                "https://vidlink.pro/api/b/movie/$enc"
+            } else {
+                "https://vidlink.pro/api/b/tv/$enc/${parts.getOrNull(2)}/${parts.getOrNull(3)}"
+            }
+            val headers = mapOf(
+                "Referer" to "https://vidlink.pro/",
+                "Origin" to "https://vidlink.pro"
+            )
+            val stream = mapper.readTree(app.get(apiUrl, headers = headers).text).get("stream")
+            val qualities = stream?.get("qualities")
+            qualities?.fields()?.forEach { (qualityKey, qualityData) ->
+                val videoUrl = qualityData.textOrNull("url") ?: return@forEach
+                found = true
+                callback(
+                    newExtractorLink(
+                        "VidLink",
+                        "VidLink ${qualityKey}p",
+                        videoUrl,
+                        if (videoUrl.contains(".m3u8")) ExtractorLinkType.M3U8
+                        else ExtractorLinkType.VIDEO
+                    ) {
+                        referer = "https://filmboom.top/"
+                        this.headers = mapOf(
+                            "Referer" to "https://filmboom.top/",
+                            "Origin" to "https://filmboom.top"
+                        )
+                        quality = qualityKey.toIntOrNull() ?: 0
+                    }
+                )
+            }
+            stream?.get("captions")?.forEach { caption ->
+                val captionUrl = caption.textOrNull("url") ?: return@forEach
+                val language = caption.textOrNull("language") ?: return@forEach
+                subtitleCallback(SubtitleFile(language, captionUrl))
+            }
+        }
+
         for ((server, embedUrl) in embeds(data)) {
             // 1) CloudStream's built-in extractors, if one matches this host.
             runCatching {
