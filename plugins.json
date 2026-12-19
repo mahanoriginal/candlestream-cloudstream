@@ -1,0 +1,22 @@
+[
+    {
+        "fileHash": "sha256-939c9d87ab8872b074ebed8578440ef0f04189dbd363fc57f6158dac0fdade0f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/mahanoriginal/candlestream-cloudstream",
+        "fileSize": 64425,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "mahanoriginal"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 5,
+        "internalName": "CandleStream",
+        "description": "Movies and TV series from CandleStream (candlestream.xyz)",
+        "url": "https://raw.githubusercontent.com/mahanoriginal/candlestream-cloudstream/builds/CandleStream.cs3",
+        "name": "CandleStream"
+    }
+]
